@@ -103,6 +103,7 @@ public class MainActivity extends Activity {
         nextUpdateCheck = Math.min(nextUpdateCheck, lastUpdateCheck + 10 * 60 * 1000L);
         lastMinute = -1;
         applyNewsPrefs();
+        RadioService.setListener(new Runnable() { public void run() { updateRadioTile(); } });
         handler.removeCallbacks(tick);
         handler.post(tick);
     }
@@ -130,6 +131,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        RadioService.setListener(null);
         handler.removeCallbacks(tick);
         ticker.setRunning(false);
         ambient.setTickerRunning(false);
@@ -507,6 +509,17 @@ public class MainActivity extends Activity {
         appsRow.addView(tile("۞", "إعدادات الصلاة", null, "#prayer", new Runnable() {
             public void run() { startActivity(new Intent(MainActivity.this, SettingsActivity.class)); }
         }));
+        View radioTile = tile("📻", radioLabel(), null, "#radio", new Runnable() {
+            public void run() { startActivity(new Intent(MainActivity.this, RadioActivity.class)); }
+        });
+        radioTile.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(View v) {
+                if (RadioService.isOn()) { RadioService.stop(MainActivity.this); toast("وقّفت الراديو"); }
+                else RadioService.toggle(MainActivity.this);
+                return true;
+            }
+        });
+        appsRow.addView(radioTile);
         appsRow.addView(tile("☾", "شاشة التوقف", null, "#ambient", new Runnable() {
             public void run() { showAmbient(true); }
         }));
@@ -527,6 +540,19 @@ public class MainActivity extends Activity {
         if (restore != null && appsRow.indexOfChild(restore) + 1 < appsRow.getChildCount()
                 && focusedTag == null) restore = appsRow.getChildAt(appsRow.indexOfChild(restore) + 1);
         if (restore != null) restore.requestFocus();
+    }
+
+    private static String radioLabel() {
+        return RadioService.isOn() && RadioService.stationName().length() > 0 ? "▶ " + RadioService.stationName() : "الراديو";
+    }
+
+    /** Keeps the radio tile's label in step with what is playing. */
+    private void updateRadioTile() {
+        View t = appsRow.findViewWithTag("#radio");
+        if (t instanceof LinearLayout && ((LinearLayout) t).getChildCount() > 1
+                && ((LinearLayout) t).getChildAt(1) instanceof TextView) {
+            ((TextView) ((LinearLayout) t).getChildAt(1)).setText(radioLabel());
+        }
     }
 
     private View tile(String glyph, String label, Drawable icon, String tag, final Runnable action) {
@@ -746,6 +772,24 @@ public class MainActivity extends Activity {
                 AdhanService.stop(this);
             }
             return true;
+        }
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+                if (e.getAction() == KeyEvent.ACTION_UP && RadioService.isOn()) RadioService.step(this, 1);
+                return true;
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                if (e.getAction() == KeyEvent.ACTION_UP && RadioService.isOn()) RadioService.step(this, -1);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                if (e.getAction() == KeyEvent.ACTION_UP) RadioService.toggle(this);
+                return true;
+            default:
+                break;
         }
         if (e.getKeyCode() == KeyEvent.KEYCODE_BACK && e.getAction() == KeyEvent.ACTION_UP
                 && AdhanService.isPlaying()) {

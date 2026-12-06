@@ -272,7 +272,7 @@ public final class News {
 
     // ---------------------------------------------------------------- live matches and reminders
 
-    private static final int GOAL = 0xFFE5484D, LIVE = 0xFF1E8449, ALERT = 0xFF16A085, BREAKING = 0xFFE00000;
+    private static final int GOAL = 0xFFE5484D, LIVE = 0xFF1E8449, ALERT = 0xFF16A085, BREAKING = 0xFFE00000, RADIO = 0xFFE67E22;
     private static final long LIVE_EVERY = 8 * 60 * 1000L, BREAKING_AGE = 30 * 60 * 1000L;
     private static final List<Item> urgent = new ArrayList<Item>();
     private static final java.util.Map<String, String> lastScore = new java.util.HashMap<String, String>();
@@ -331,6 +331,8 @@ public final class News {
                 }
             }
         }
+        Item radio = radioNext(c);
+        if (radio != null) return radio;
         if (!p.getBoolean("news_live", true)) { urgent.clear(); return null; }
         if (!urgent.isEmpty()) return urgent.remove(0);
         long t = Clock.now();
@@ -342,6 +344,20 @@ public final class News {
             }
         }
         return null;
+    }
+
+    private static String radioShown = "";
+    private static long radioShownAt;
+
+    /** "Now playing" when a station starts, then every 20 minutes while it plays. */
+    private static Item radioNext(Context c) {
+        if (RadioService.state() != RadioService.PLAYING) return null;
+        String name = RadioService.stationName();
+        long t = Clock.now();
+        if (name.equals(radioShown) && t - radioShownAt < 20 * 60 * 1000L) return null;
+        radioShown = name;
+        radioShownAt = t;
+        return special("الراديو", RADIO, "📻 " + name, "يبث الآن");
     }
 
     private static String minutes(int n) {

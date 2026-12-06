@@ -113,6 +113,17 @@ public final class Net {
         }
     }
 
+    /** An open connection that trusts the extra roots too (used by the radio's stream relay). */
+    public static HttpURLConnection open(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        if (factory != null && c instanceof HttpsURLConnection) ((HttpsURLConnection) c).setSSLSocketFactory(factory);
+        c.setConnectTimeout(12000);
+        c.setReadTimeout(30000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) TVLite/1.0");
+        return c;
+    }
+
     /** Downloads url into file (via a temp file, so a cut connection never leaves half a picture). */
     public static void download(String url, java.io.File file) throws Exception {
         java.io.File tmp = new java.io.File(file.getPath() + ".part");

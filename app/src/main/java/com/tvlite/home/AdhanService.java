@@ -80,6 +80,7 @@ public class AdhanService extends Service {
             return START_NOT_STICKY;
         }
         release();
+        RadioService.pauseForAdhan();
         String path = intent.getStringExtra(EXTRA_PATH);
         try {
             player = new MediaPlayer();
@@ -142,6 +143,7 @@ public class AdhanService extends Service {
 
     private void finish() {
         release();
+        RadioService.resumeAfterAdhan();
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }

@@ -199,17 +199,21 @@ public class RadioService extends Service {
         for (String u : urls) {
             String http = u.startsWith("https://") ? "http://" + u.substring(8) : null;
             if (u.toLowerCase(Locale.US).contains(".m3u8")) {
+                // Android 5 and 6 often "play" HLS radio without sound, so there we join the
+                // segments into one plain stream ourselves; the player's own HLS is the fallback.
+                if (Build.VERSION.SDK_INT < 24) add(relayUrl(u, true));
                 add(u);
                 if (http != null) add(http);
+                if (Build.VERSION.SDK_INT >= 24) add(relayUrl(u, true));
             } else if (http == null) {
                 add(u);
             } else if (oldCerts) {
-                add(relayUrl(u));
+                add(relayUrl(u, false));
                 add(http);
                 add(u);
             } else {
                 add(u);
-                add(relayUrl(u));
+                add(relayUrl(u, false));
                 add(http);
             }
         }
@@ -449,10 +453,10 @@ public class RadioService extends Service {
 
     // ---------------------------------------------------------------- https relay for old boxes
 
-    private String relayUrl(String https) {
+    private String relayUrl(String url, boolean hls) {
         try {
             if (relay == null) relay = new Relay(this);
-            return "http://127.0.0.1:" + relay.port() + "/s?u=" + URLEncoder.encode(https, "UTF-8");
+            return "http://127.0.0.1:" + relay.port() + (hls ? "/h" : "/s") + "?u=" + URLEncoder.encode(url, "UTF-8");
         } catch (Exception e) {
             return null;
         }
@@ -498,6 +502,7 @@ public class RadioService extends Service {
                 if (q < 0 || sp <= q) throw new Exception("bad request");
                 String url = URLDecoder.decode(line.substring(q + 3, sp), "UTF-8");
                 Net.init(context);
+                if (line.contains(" /h?")) { serveHls(s.getOutputStream(), url); return; }
                 for (int hop = 0; hop < 5; hop++) {
                     c = Net.open(url);
                     c.setInstanceFollowRedirects(false);
@@ -530,6 +535,111 @@ public class RadioService extends Service {
             } finally {
                 if (c != null) try { c.disconnect(); } catch (Exception ignored) { }
                 try { s.close(); } catch (Exception ignored) { }
+            }
+        }
+
+        // ------------------------------------------------------------ HLS joined into one stream
+
+        private static byte[] fetch(String url) throws Exception {
+            HttpURLConnection c = Net.open(url);
+            try {
+                int code = c.getResponseCode();
+                if (code != 200) throw new Exception("HTTP " + code + " " + url);
+                InputStream in = c.getInputStream();
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                in.close();
+                return out.toByteArray();
+            } finally {
+                c.disconnect();
+            }
+        }
+
+        private static String resolve(String base, String ref) throws Exception {
+            return new java.net.URL(new java.net.URL(base), ref.trim()).toString();
+        }
+
+        /** Follows a master playlist to its audio (lowest bandwidth) media playlist. */
+        private static String mediaPlaylist(String url) throws Exception {
+            for (int depth = 0; depth < 3; depth++) {
+                String text = new String(fetch(url), "UTF-8");
+                if (!text.contains("#EXT-X-STREAM-INF")) return url;
+                String best = null;
+                long bestBw = Long.MAX_VALUE;
+                String[] lines = text.split("\\r?\\n");
+                for (int i = 0; i < lines.length; i++) {
+                    if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue;
+                    long bw = Long.MAX_VALUE - 1;
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("BANDWIDTH=(\\d+)").matcher(lines[i]);
+                    if (m.find()) bw = Long.parseLong(m.group(1));
+                    for (int j = i + 1; j < lines.length; j++) {
+                        String l = lines[j].trim();
+                        if (l.length() == 0 || l.startsWith("#")) continue;
+                        if (bw < bestBw) { bestBw = bw; best = resolve(url, l); }
+                        break;
+                    }
+                }
+                if (best == null) return url;
+                url = best;
+            }
+            return url;
+        }
+
+        /** Strips the ID3 timestamp tag that starts each packed-audio (.aac) segment. */
+        private static int skipId3(byte[] b) {
+            int off = 0;
+            while (b.length - off > 10 && b[off] == 'I' && b[off + 1] == 'D' && b[off + 2] == '3') {
+                int size = ((b[off + 6] & 0x7f) << 21) | ((b[off + 7] & 0x7f) << 14) | ((b[off + 8] & 0x7f) << 7) | (b[off + 9] & 0x7f);
+                off += 10 + size + ((b[off + 5] & 0x10) != 0 ? 10 : 0);
+            }
+            return Math.min(off, b.length);
+        }
+
+        private void serveHls(OutputStream out, String url) throws Exception {
+            String media = mediaPlaylist(url);
+            long nextSeq = -1;
+            boolean headerSent = false;
+            java.util.Set<String> sentUris = new java.util.HashSet<String>();
+            while (true) {
+                String text = new String(fetch(media), "UTF-8");
+                if (text.contains("#EXT-X-MAP") || text.contains("METHOD=AES") || text.contains("METHOD=SAMPLE-AES")) {
+                    throw new Exception("unsupported HLS");        // fMP4 or encrypted: let the player try
+                }
+                long seq = 0;
+                int target = 6;
+                List<String> segs = new ArrayList<String>();
+                for (String raw : text.split("\\r?\\n")) {
+                    String l = raw.trim();
+                    if (l.startsWith("#EXT-X-MEDIA-SEQUENCE:")) seq = Long.parseLong(l.substring(22).trim());
+                    else if (l.startsWith("#EXT-X-TARGETDURATION:")) target = Math.max(1, (int) Double.parseDouble(l.substring(22).trim()));
+                    else if (l.length() > 0 && !l.startsWith("#")) segs.add(resolve(media, l));
+                }
+                if (segs.isEmpty()) throw new Exception("empty playlist");
+                if (nextSeq > seq + segs.size() + 10) nextSeq = -1;                 // the stream restarted its numbering
+                if (nextSeq < 0) nextSeq = Math.max(seq, seq + segs.size() - 3);  // start near live, 3 segments back
+                boolean ended = text.contains("#EXT-X-ENDLIST");
+                for (int i = 0; i < segs.size(); i++) {
+                    long n = seq + i;
+                    String u = segs.get(i);
+                    if (n < nextSeq || sentUris.contains(u)) continue;
+                    byte[] b = fetch(u);
+                    int off = skipId3(b);
+                    if (!headerSent) {
+                        boolean ts = b.length > off && b[off] == 0x47;
+                        out.write(("HTTP/1.0 200 OK\r\nContent-Type: " + (ts ? "video/mp2t" : "audio/aac")
+                                + "\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
+                        headerSent = true;
+                    }
+                    out.write(b, off, b.length - off);
+                    out.flush();
+                    nextSeq = n + 1;
+                    sentUris.add(u);
+                    if (sentUris.size() > 200) sentUris.clear();
+                }
+                if (ended) return;
+                Thread.sleep(Math.max(1000, target * 500L));
             }
         }
 

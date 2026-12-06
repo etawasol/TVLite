@@ -192,7 +192,11 @@ public class RadioService extends Service {
         station = s;
         candidates.clear();
         boolean oldCerts = Build.VERSION.SDK_INT < 25;
-        for (String u : s.urls) {
+        // Plain streams first: some old boxes "play" HLS without any sound.
+        List<String> urls = new ArrayList<String>();
+        for (String u : s.urls) if (!u.toLowerCase(Locale.US).contains(".m3u8")) urls.add(u);
+        for (String u : s.urls) if (u.toLowerCase(Locale.US).contains(".m3u8")) urls.add(u);
+        for (String u : urls) {
             String http = u.startsWith("https://") ? "http://" + u.substring(8) : null;
             if (u.toLowerCase(Locale.US).contains(".m3u8")) {
                 add(u);
@@ -254,7 +258,7 @@ public class RadioService extends Service {
                 public void onPrepared(MediaPlayer m) {
                     if (m != player) return;
                     main.removeCallbacks(timeout);
-                    float v = ducked ? 0.2f : 1f;
+                    float v = ducked ? 0.3f : 1f;
                     m.setVolume(v, v);
                     m.start();
                     state = PLAYING;
@@ -367,13 +371,20 @@ public class RadioService extends Service {
                 stopAll();                                   // another app started playing
             } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                     || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                // Never go fully silent: some boxes take transient focus and never give it back.
                 ducked = true;
-                setVolume(change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ? 0f : 0.2f);
+                setVolume(0.3f);
+                main.removeCallbacks(unduck);
+                main.postDelayed(unduck, 60000);
             } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
                 ducked = false;
                 setVolume(1f);
             }
         }
+    };
+
+    private final Runnable unduck = new Runnable() {
+        public void run() { ducked = false; setVolume(1f); }
     };
 
     private void setVolume(float v) {

@@ -79,7 +79,7 @@ public final class Chimes {
         t.setTimeInMillis(t.getTimeInMillis() + (Math.round((double) local / q) * q - local));
         int quarter = t.get(Calendar.MINUTE) / 15;
         int mode = mode(c);
-        if (mode == OFF || quietNow(c, t) || AdhanService.isPlaying()) return;
+        if (mode == OFF || quietNow(c, t) || AdhanService.isPlaying() || RadioService.isOn()) return;
         if (mode == HOURS && quarter != 0) return;
         int hour12 = t.get(Calendar.HOUR) == 0 ? 12 : t.get(Calendar.HOUR);
         AdhanService.chime(c, quarter == 0 ? 4 : quarter, quarter == 0 ? hour12 : 0);

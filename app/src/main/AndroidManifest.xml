@@ -62,6 +62,14 @@
             android:screenOrientation="landscape"
             android:label="إعدادات الصلاة" />
 
+        <activity
+            android:name=".RadioActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:label="الراديو" />
+
         <receiver
             android:name=".AdhanReceiver"
             android:exported="false">
@@ -75,6 +83,11 @@
 
         <service
             android:name=".AdhanService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".RadioService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 

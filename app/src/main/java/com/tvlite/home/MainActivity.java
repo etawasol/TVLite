@@ -269,6 +269,7 @@ public class MainActivity extends Activity {
 
         if (mod != lastMinute) {
             lastMinute = mod;
+            RadioSchedule.checkDue(this);
             int[] h = Prayers.hijri(this, now);
             date.setText(Fmt.gregorian(now));
             hijri.setText(Hijri.format(h));
@@ -296,6 +297,7 @@ public class MainActivity extends Activity {
             nextUpdateCheck = 0;
             AdhanScheduler.scheduleNext(this);
             Chimes.scheduleNext(this);
+            RadioSchedule.scheduleNext(this);
         }
         if (t >= nextWeather) { nextWeather = t + WEATHER_EVERY; fetchWeather(); }
         if (cache.getBoolean("bg_auto", false) && t >= nextBgChange) {

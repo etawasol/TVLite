@@ -118,12 +118,15 @@ public final class RadioSchedule {
         s.id = System.currentTimeMillis();
         if (!s.daily) s.once = nextAt(s.hour, s.minute, Clock.now());
         list.add(s);
+        // Only starts from now on count (a time earlier today must not start it right away).
+        prefs(c).edit().putLong("sched_done_" + s.id, Clock.now()).apply();
         save(c, list);
     }
 
     public static void remove(Context c, long id) {
         List<Item> list = all(c);
         for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).id == id) list.remove(i);
+        prefs(c).edit().remove("sched_done_" + id).apply();
         save(c, list);
     }
 
@@ -172,22 +175,44 @@ public final class RadioSchedule {
         }
     }
 
-    /** The alarm went off: start the station and set the sleep timer for its length. */
+    /** The alarm went off: start whatever is due (the alarm may be late, so check them all). */
     public static void onAlarm(Context c, Intent intent) {
-        long id = intent.getLongExtra(EXTRA_ID, 0);
-        List<Item> list = all(c);
-        Item hit = null;
-        for (Item s : list) if (s.id == id) hit = s;
-        if (hit != null) {
-            long now = Clock.now();
-            long due = hit.daily ? nextAt(hit.hour, hit.minute, now - 10 * 60000L) : hit.once;
-            // Skip a start that is badly late (box was off); allow a few minutes of drift.
-            if (Math.abs(now - due) < 10 * 60000L) {
-                RadioService.setSleep(hit.minutes);
-                RadioService.play(c, hit.stationId);
-            }
-            if (!hit.daily) { list.remove(hit); save(c, list); return; }
-        }
+        checkDue(c);
         scheduleNext(c);
+    }
+
+    /** The most recent start of this schedule at or before now, or 0. */
+    private static long lastStart(Item s, long now) {
+        if (!s.daily) return s.once > 0 && s.once <= now ? s.once : 0;
+        return nextAt(s.hour, s.minute, now) - 24 * 3600 * 1000L;   // Saudi time has no DST
+    }
+
+    /**
+     * Starts any schedule whose start time has come and that has not been started yet.
+     * Called by the alarm and also every minute while شاشتي is on screen, so a late or
+     * blocked alarm (Android 12+ limits them) still turns the radio on.
+     */
+    public static void checkDue(Context c) {
+        long now = Clock.now();
+        SharedPreferences p = prefs(c);
+        List<Item> list = all(c);
+        boolean changed = false;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            Item s = list.get(i);
+            long start = lastStart(s, now);
+            if (start == 0) continue;
+            // Still worth starting: inside its play time (or the first half hour when it has no length).
+            long window = (s.minutes > 0 ? s.minutes : 30) * 60000L;
+            long done = p.getLong("sched_done_" + s.id, 0);
+            if (start > done && now - start < window) {
+                p.edit().putLong("sched_done_" + s.id, start).commit();
+                int left = s.minutes > 0 ? (int) Math.max(1, (start + s.minutes * 60000L - now + 30000) / 60000) : 0;
+                RadioService.setSleep(left);
+                RadioService.play(c, s.stationId);
+                android.util.Log.i("TVLite", "scheduled radio start: " + s.stationId);
+            }
+            if (!s.daily && now >= s.once) { list.remove(i); changed = true; }
+        }
+        if (changed) save(c, list);
     }
 }

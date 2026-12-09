@@ -85,6 +85,7 @@ public class RadioActivity extends Activity {
 
     private final Runnable sleepTick = new Runnable() {
         public void run() {
+            RadioSchedule.checkDue(RadioActivity.this);
             updateSleepLabel();
             handler.postDelayed(this, 20000);
         }

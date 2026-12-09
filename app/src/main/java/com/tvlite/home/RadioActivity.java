@@ -28,7 +28,7 @@ import java.util.List;
  */
 public class RadioActivity extends Activity {
 
-    private static final int[] SLEEP = {0, 15, 30, 60, 90};
+    private static final int[] SLEEP = {15, 30, 45, 60, 90, 120};
 
     private final Handler handler = new Handler();
     private final List<Object[]> cats = new ArrayList<Object[]>();   // {label, kind, key}
@@ -131,7 +131,7 @@ public class RadioActivity extends Activity {
             }
         });
         sleepBtn = button(new View.OnClickListener() {
-            public void onClick(View v) { cycleSleep(); }
+            public void onClick(View v) { pickSleep(); }
         });
         head.addView(playBtn);
         head.addView(favBtn);
@@ -223,7 +223,7 @@ public class RadioActivity extends Activity {
         TextView hint = Ui.text(c, 13, Ui.MUTED, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, Ui.dp(c, 8), 0, 0);
-        hint.setText("OK تشغيل  ·  ضغطة طويلة أو زر القائمة: مفضلة  ·  CH+ / CH-: المحطة التالية  ·  رجوع: الراديو يكمل بالخلفية");
+        hint.setText("OK تشغيل  ·  🌙 فوق: مؤقت الإيقاف  ·  ضغطة طويلة أو زر القائمة: مفضلة  ·  CH+ / CH-: المحطة التالية  ·  رجوع: الراديو يكمل بالخلفية");
         main.addView(hint, Ui.lp(-1, -2, 0));
         return root;
     }
@@ -372,7 +372,9 @@ public class RadioActivity extends Activity {
         boolean on = RadioService.isOn();
         npName.setText(s == null ? "اختر محطة" : s.name);
         int st = RadioService.state();
-        npStatus.setText(s == null ? "" : (st == RadioService.IDLE ? "متوقف" : RadioService.status()));
+        int left = RadioService.sleepLeft();
+        npStatus.setText((s == null ? "" : (st == RadioService.IDLE ? "متوقف" : RadioService.status()))
+                + (left > 0 ? "   ·   🌙 يطفي بعد " + left + " دقيقة" : ""));
         npStatus.setTextColor(st == RadioService.PLAYING ? 0xFF58D68D : st == RadioService.FAILED ? Ui.LIVE : Ui.MUTED);
         playBtn.setText(on ? "■  إيقاف" : "▶  تشغيل");
         favBtn.setText(s != null && Radio.isFavorite(this, s.id) ? "★" : "☆");
@@ -382,17 +384,32 @@ public class RadioActivity extends Activity {
 
     private void updateSleepLabel() {
         int left = RadioService.sleepLeft();
-        sleepBtn.setText(left > 0 ? "🌙  " + left + " د" : "🌙  مؤقت");
+        sleepBtn.setText(left > 0 ? "🌙  يطفي بعد " + left + " د" : "🌙  مؤقت الإيقاف");
+        sleepBtn.setTextColor(left > 0 ? Ui.ACCENT : Ui.TEXT);
     }
 
-    private void cycleSleep() {
-        int left = RadioService.sleepLeft();
-        int next = 0;
-        for (int m : SLEEP) if (m > left + 1) { next = m; break; }
-        if (left == 0) next = SLEEP[1];
-        RadioService.setSleep(next);
-        updateSleepLabel();
-        toast(next == 0 ? "مؤقت النوم: موقّف" : "الراديو يطفي بعد " + next + " دقيقة");
+    /** Remote-friendly list: pick how long the radio plays before it switches itself off. */
+    private void pickSleep() {
+        final int left = RadioService.sleepLeft();
+        final String[] items = new String[SLEEP.length + (left > 0 ? 1 : 0)];
+        for (int i = 0; i < SLEEP.length; i++) {
+            int m = SLEEP[i];
+            items[i] = m < 60 ? m + " دقيقة" : m == 60 ? "ساعة" : m == 90 ? "ساعة ونص" : "ساعتين";
+        }
+        if (left > 0) items[SLEEP.length] = "إلغاء المؤقت (باقي " + left + " د)";
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                .setTitle("🌙  الراديو يطفي بعد…")
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface dlg, int which) {
+                        int m = which < SLEEP.length ? SLEEP[which] : 0;
+                        RadioService.setSleep(m);
+                        refreshNowPlaying();
+                        toast(m == 0 ? "ألغيت مؤقت الإيقاف" : "الراديو يطفي بعد " + items[which]);
+                    }
+                })
+                .setNegativeButton("رجوع", null)
+                .create();
+        d.show();
     }
 
     private void toast(String msg) {
@@ -411,6 +428,11 @@ public class RadioActivity extends Activity {
                     int pos = grid.getSelectedItemPosition();
                     if (pos >= 0 && pos < shown.size()) toggleFav(shown.get(pos).id);
                 }
+                return true;
+            case KeyEvent.KEYCODE_INFO:
+            case KeyEvent.KEYCODE_GUIDE:
+            case KeyEvent.KEYCODE_PROG_BLUE:
+                if (up) pickSleep();
                 return true;
             case KeyEvent.KEYCODE_CHANNEL_UP:
             case KeyEvent.KEYCODE_MEDIA_NEXT:

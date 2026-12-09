@@ -543,7 +543,9 @@ public class MainActivity extends Activity {
     }
 
     private static String radioLabel() {
-        return RadioService.isOn() && RadioService.stationName().length() > 0 ? "▶ " + RadioService.stationName() : "الراديو";
+        if (!(RadioService.isOn() && RadioService.stationName().length() > 0)) return "الراديو";
+        int left = RadioService.sleepLeft();
+        return "▶ " + RadioService.stationName() + (left > 0 ? "  🌙" + left + "د" : "");
     }
 
     /** Keeps the radio tile's label in step with what is playing. */

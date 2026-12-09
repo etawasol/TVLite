@@ -9,6 +9,11 @@ public class AdhanReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context c, Intent intent) {
+        if (RadioSchedule.ACTION.equals(intent.getAction())) {
+            RadioSchedule.onAlarm(c, intent);
+            return;
+        }
+        RadioSchedule.scheduleNext(c);
         if (Chimes.ACTION.equals(intent.getAction())) {
             Chimes.onAlarm(c);
             Chimes.scheduleNext(c);

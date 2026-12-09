@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
         loadApps();
         AdhanScheduler.scheduleNext(this);
         Chimes.scheduleNext(this);
+        RadioSchedule.scheduleNext(this);
         // Coming back to the home screen re-checks for updates (at most every 10 minutes).
         nextUpdateCheck = Math.min(nextUpdateCheck, lastUpdateCheck + 10 * 60 * 1000L);
         lastMinute = -1;
@@ -543,7 +544,9 @@ public class MainActivity extends Activity {
     }
 
     private static String radioLabel() {
-        return RadioService.isOn() && RadioService.stationName().length() > 0 ? "▶ " + RadioService.stationName() : "الراديو";
+        if (!(RadioService.isOn() && RadioService.stationName().length() > 0)) return "الراديو";
+        int left = RadioService.sleepLeft();
+        return "▶ " + RadioService.stationName() + (left > 0 ? "  🌙" + left + "د" : "");
     }
 
     /** Keeps the radio tile's label in step with what is playing. */

@@ -39,9 +39,10 @@ public final class Radio {
 
     /**
      * User-Agent for radio streams. It must not say "Mozilla": SHOUTcast and some Icecast servers
-     * then send their HTML status page instead of the audio, and the station never plays.
+     * then send their HTML status page instead of the audio, and some (mp3quran's backup server) refuse it.
+     * Android's own player name works with every server we tested.
      */
-    public static final String UA = "TVLite/1.0 (Linux; Android) stagefright";
+    public static final String UA = "stagefright/1.2 (Linux;Android " + android.os.Build.VERSION.RELEASE + ")";
 
     /** Categories in the order they appear on screen: {key, label}. */
     public static final String[][] CATS = {

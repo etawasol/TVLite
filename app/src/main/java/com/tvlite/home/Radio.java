@@ -37,6 +37,13 @@ public final class Radio {
     };
     private static final long DAY = 24 * 60 * 60 * 1000L;
 
+    /**
+     * User-Agent for radio streams. It must not say "Mozilla": SHOUTcast and some Icecast servers
+     * then send their HTML status page instead of the audio, and some (mp3quran's backup server) refuse it.
+     * Android's own player name works with every server we tested.
+     */
+    public static final String UA = "stagefright/1.2 (Linux;Android " + android.os.Build.VERSION.RELEASE + ")";
+
     /** Categories in the order they appear on screen: {key, label}. */
     public static final String[][] CATS = {
             {"quran", "القرآن الكريم"},
@@ -220,6 +227,29 @@ public final class Radio {
         r.add(0, id);
         while (r.size() > 20) r.remove(r.size() - 1);
         saveIds(c, "recent", r);
+    }
+
+    // ---------------------------------------------------------------- station health
+
+    /** The link that last played for this station, tried first next time. */
+    public static String goodUrl(Context c, String id) { return prefs(c).getString("ok_" + id, null); }
+
+    /** The station played; url is the direct link that worked (null for a relayed one). */
+    public static void markPlayed(Context c, String id, String url) {
+        SharedPreferences.Editor e = prefs(c).edit().remove("bad_" + id);
+        if (url != null) e.putString("ok_" + id, url);
+        e.apply();
+    }
+
+    /** None of the station's links worked. */
+    public static void markFailed(Context c, String id) {
+        prefs(c).edit().putLong("bad_" + id, Clock.now()).remove("ok_" + id).apply();
+    }
+
+    /** True when the station failed on its last try in the past three days (shown with a mark in the list). */
+    public static boolean isBad(Context c, String id) {
+        long t = prefs(c).getLong("bad_" + id, 0);
+        return t != 0 && Clock.now() - t < 3 * DAY;
     }
 
     public static String last(Context c) { return prefs(c).getString("last", null); }

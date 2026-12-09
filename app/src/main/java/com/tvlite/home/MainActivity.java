@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
         loadApps();
         AdhanScheduler.scheduleNext(this);
         Chimes.scheduleNext(this);
+        RadioSchedule.scheduleNext(this);
         // Coming back to the home screen re-checks for updates (at most every 10 minutes).
         nextUpdateCheck = Math.min(nextUpdateCheck, lastUpdateCheck + 10 * 60 * 1000L);
         lastMinute = -1;

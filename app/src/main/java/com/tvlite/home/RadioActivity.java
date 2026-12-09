@@ -37,7 +37,7 @@ public class RadioActivity extends Activity {
 
     private ListView catList;
     private GridView grid;
-    private TextView empty, npName, npStatus, playBtn, favBtn, sleepBtn;
+    private TextView empty, npName, npStatus, playBtn, favBtn, sleepBtn, schedBtn;
     private BaseAdapter catAdapter, stationAdapter;
 
     @Override
@@ -135,7 +135,11 @@ public class RadioActivity extends Activity {
         });
         head.addView(playBtn);
         head.addView(favBtn);
+        schedBtn = button(new View.OnClickListener() {
+            public void onClick(View v) { pickSchedule(); }
+        });
         head.addView(sleepBtn);
+        head.addView(schedBtn);
         main.addView(head, Ui.lp(-1, -2, 0));
 
         // body: categories | stations
@@ -223,7 +227,7 @@ public class RadioActivity extends Activity {
         TextView hint = Ui.text(c, 13, Ui.MUTED, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, Ui.dp(c, 8), 0, 0);
-        hint.setText("OK تشغيل  ·  🌙 فوق: مؤقت الإيقاف  ·  ضغطة طويلة أو زر القائمة: مفضلة  ·  CH+ / CH-: المحطة التالية  ·  رجوع: الراديو يكمل بالخلفية");
+        hint.setText("OK تشغيل  ·  فوق: 🌙 مؤقت الإيقاف و ⏰ التشغيل بوقت محدد  ·  ضغطة طويلة أو زر القائمة: مفضلة  ·  CH+ / CH-: المحطة التالية  ·  رجوع: الراديو يكمل بالخلفية");
         main.addView(hint, Ui.lp(-1, -2, 0));
         return root;
     }
@@ -386,6 +390,9 @@ public class RadioActivity extends Activity {
         int left = RadioService.sleepLeft();
         sleepBtn.setText(left > 0 ? "🌙  يطفي بعد " + left + " د" : "🌙  مؤقت الإيقاف");
         sleepBtn.setTextColor(left > 0 ? Ui.ACCENT : Ui.TEXT);
+        RadioSchedule.Item next = RadioSchedule.upcoming(this);
+        schedBtn.setText(next == null ? "⏰  تشغيل بوقت" : "⏰  " + RadioSchedule.time(next.hour, next.minute));
+        schedBtn.setTextColor(next == null ? Ui.TEXT : Ui.ACCENT);
     }
 
     /** Remote-friendly list: pick how long the radio plays before it switches itself off. */
@@ -412,6 +419,117 @@ public class RadioActivity extends Activity {
         d.show();
     }
 
+    // ---------------------------------------------------------------- scheduled start
+
+    private static final int[] LENGTHS = {15, 30, 45, 60, 90, 120, 180, 0};
+
+    private android.app.AlertDialog.Builder dialog(String title) {
+        return new android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK).setTitle(title);
+    }
+
+    /** Lists saved schedules; the first row adds a new one for the station shown at the top. */
+    private void pickSchedule() {
+        final List<RadioSchedule.Item> list = RadioSchedule.all(this);
+        String id = RadioService.stationId() != null ? RadioService.stationId() : Radio.last(this);
+        final Radio.Station st = Radio.byId(this, id);
+        String[] items = new String[list.size() + 1];
+        items[0] = st == null ? "＋  جدول جديد (اختر محطة أول)" : "＋  جدول جديد لـ «" + st.name + "»";
+        for (int i = 0; i < list.size(); i++) items[i + 1] = "🗑  " + list.get(i).label();
+        dialog("⏰  تشغيل الراديو بوقت محدد")
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        if (which == 0) {
+                            if (st == null) { toast("شغّل محطة أو اخترها أول، بعدين جدولها"); return; }
+                            RadioSchedule.Item s = new RadioSchedule.Item();
+                            s.stationId = st.id;
+                            s.stationName = st.name;
+                            pickHour(s);
+                        } else {
+                            confirmDelete(list.get(which - 1));
+                        }
+                    }
+                })
+                .setNegativeButton("رجوع", null)
+                .create().show();
+    }
+
+    private void confirmDelete(final RadioSchedule.Item s) {
+        dialog("أحذف هذا الجدول؟")
+                .setMessage(s.label())
+                .setPositiveButton("احذف", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        RadioSchedule.remove(RadioActivity.this, s.id);
+                        updateSleepLabel();
+                        toast("انحذف الجدول");
+                    }
+                })
+                .setNegativeButton("رجوع", null)
+                .create().show();
+    }
+
+    private void pickHour(final RadioSchedule.Item s) {
+        String[] items = new String[24];
+        for (int h = 0; h < 24; h++) items[h] = RadioSchedule.time(h, 0);
+        int now = Clock.cal().get(java.util.Calendar.HOUR_OF_DAY);
+        dialog("يشتغل الساعة… (" + s.stationName + ")")
+                .setSingleChoiceItems(items, (now + 1) % 24, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        d.dismiss();
+                        s.hour = which;
+                        pickMinute(s);
+                    }
+                })
+                .setNegativeButton("رجوع", null)
+                .create().show();
+    }
+
+    private void pickMinute(final RadioSchedule.Item s) {
+        String[] items = new String[12];
+        for (int i = 0; i < 12; i++) items[i] = RadioSchedule.time(s.hour, i * 5);
+        dialog("الدقيقة")
+                .setSingleChoiceItems(items, 0, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        d.dismiss();
+                        s.minute = which * 5;
+                        pickLength(s);
+                    }
+                })
+                .setNegativeButton("رجوع", null)
+                .create().show();
+    }
+
+    private void pickLength(final RadioSchedule.Item s) {
+        String[] items = new String[LENGTHS.length];
+        for (int i = 0; i < LENGTHS.length; i++) items[i] = LENGTHS[i] == 0 ? "بدون إيقاف (أطفيه بنفسي)" : RadioSchedule.length(LENGTHS[i]);
+        dialog("يشتغل لمدة…")
+                .setSingleChoiceItems(items, 3, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        d.dismiss();
+                        s.minutes = LENGTHS[which];
+                        pickRepeat(s);
+                    }
+                })
+                .setNegativeButton("رجوع", null)
+                .create().show();
+    }
+
+    private void pickRepeat(final RadioSchedule.Item s) {
+        dialog("يتكرر؟")
+                .setSingleChoiceItems(new String[]{"كل يوم", "مرة وحدة بس"}, 0, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        d.dismiss();
+                        s.daily = which == 0;
+                        RadioSchedule.add(RadioActivity.this, s);
+                        updateSleepLabel();
+                        toast("تمام: «" + s.stationName + "» يشتغل " + RadioSchedule.time(s.hour, s.minute)
+                                + (s.minutes == 0 ? "" : " لمدة " + RadioSchedule.length(s.minutes))
+                                + (s.daily ? " كل يوم" : ""));
+                    }
+                })
+                .setNegativeButton("رجوع", null)
+                .create().show();
+    }
+
     private void toast(String msg) {
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
     }
@@ -433,6 +551,9 @@ public class RadioActivity extends Activity {
             case KeyEvent.KEYCODE_GUIDE:
             case KeyEvent.KEYCODE_PROG_BLUE:
                 if (up) pickSleep();
+                return true;
+            case KeyEvent.KEYCODE_PROG_YELLOW:
+                if (up) pickSchedule();
                 return true;
             case KeyEvent.KEYCODE_CHANNEL_UP:
             case KeyEvent.KEYCODE_MEDIA_NEXT:

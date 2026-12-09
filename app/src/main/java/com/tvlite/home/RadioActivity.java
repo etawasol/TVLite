@@ -296,7 +296,13 @@ public class RadioActivity extends Activity {
         badge.setBackgroundDrawable(Ui.round(c, playing ? 0xFFE67E22 : badgeColor(s.cat), 20));
         name.setText((Radio.isFavorite(c, s.id) ? "★ " : "") + s.name);
         name.setTextColor(playing ? Ui.ACCENT : Ui.TEXT);
-        sub.setText(s.countryName + " · " + s.catName);
+        if (!playing && Radio.isBad(c, s.id)) {
+            sub.setText("⚠ ما اشتغلت آخر مرة · " + s.countryName);
+            sub.setTextColor(Ui.LIVE);
+        } else {
+            sub.setText(s.countryName + " · " + s.catName);
+            sub.setTextColor(Ui.MUTED);
+        }
         return row;
     }
 

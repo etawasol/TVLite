@@ -41,10 +41,28 @@ public final class Audio {
         return r;
     }
 
-    /** The iqama recording, if downloaded. */
+    /** Iqama recordings (files whose names start with "iqama"), bundled or downloaded. */
+    public static List<File> iqamas(Context c) {
+        List<File> r = new ArrayList<File>();
+        File[] files = privateFolder(c).listFiles();
+        if (files == null) return r;
+        Arrays.sort(files);
+        for (File f : files) {
+            String n = f.getName().toLowerCase(Locale.US);
+            if (f.isFile() && f.length() > 0 && n.startsWith("iqama") && !n.endsWith(".part")) r.add(f);
+        }
+        return r;
+    }
+
+    /** The iqama recording to play: the one picked in settings, else Minshawi, else the downloaded one. */
     public static String iqama(Context c) {
-        File f = new File(privateFolder(c), "iqamah.mp3");
-        return f.exists() && f.length() > 0 ? f.getAbsolutePath() : null;
+        String p = Prefs.get(c).getString("iqama_file", "");
+        if (p.length() > 0 && new File(p).length() > 0) return p;
+        for (String name : new String[]{"iqama_minshawi.mp3", "iqamah.mp3"}) {
+            File f = new File(privateFolder(c), name);
+            if (f.exists() && f.length() > 0) return f.getAbsolutePath();
+        }
+        return null;
     }
 
     /** Arabic label saved when the pack was downloaded, else the file name. */

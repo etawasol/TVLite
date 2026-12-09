@@ -161,6 +161,17 @@ public class SettingsActivity extends Activity {
 
         header("الإقامة: كم دقيقة بعد الأذان");
         add(new Toggle("صوت الإقامة", "iqama_sound", true));
+        add(new Choice("قارئ الإقامة", "iqama_file", "تلقائي (المنشاوي)") {
+            List<String> options() {
+                List<String> o = new ArrayList<String>();
+                o.add("");
+                for (File f : Audio.iqamas(SettingsActivity.this)) o.add(f.getAbsolutePath());
+                return o;
+            }
+        });
+        add(new Action("تجربة الإقامة", "▶ تشغيل / إيقاف", new Runnable() {
+            public void run() { previewIqama(); }
+        }));
         int[] iq = {25, 0, 20, 20, 10, 20};
         for (int i : Prefs.PRAYERS) add(new Number("إقامة " + PrayerTimes.NAMES[i], "iqama_" + i, iq[i], 0, 60, "دقيقة", false));
 
@@ -290,6 +301,17 @@ public class SettingsActivity extends Activity {
         }
         previewed = true;
         AdhanService.play(this, path, PrayerTimes.NAMES[prayer], Prefs.shortAdhan(this, prayer));
+    }
+
+    private void previewIqama() {
+        if (AdhanService.isPlaying()) { AdhanService.stop(this); return; }
+        String path = Audio.iqama(this);
+        if (path == null) {
+            android.widget.Toast.makeText(this, "صوت الإقامة غير موجود للحين", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        previewed = true;
+        AdhanService.play(this, path, "الإقامة", false);
     }
 
     @Override

@@ -28,10 +28,12 @@ public final class Packs {
         if (p.getString(key, "").length() == 0) p.edit().putString(key, f.getAbsolutePath()).apply();
     }
 
-    /** Adhan recordings shipped inside the APK (assets/adhan) -> label. */
+    /** Adhan (and iqama) recordings shipped inside the APK (assets/adhan) -> label. */
     private static final String[][] BUNDLED = {
             {"adhan_egypt_abdulbasit.mp3", "مصر - عبدالباسط عبدالصمد"},
             {"adhan_cairo_shaisha.mp3", "القاهرة - أبو العينين شعيشع"},
+            {"adhan_egypt_minshawi.mp3", "مصر - المنشاوي"},
+            {"iqama_minshawi.mp3", "المنشاوي - حي على الصلاة"},
     };
 
     /** Copies the recordings bundled in the APK next to the downloaded ones (once). */

@@ -236,19 +236,21 @@ public final class Radio {
 
     /** The station played; url is the direct link that worked (null for a relayed one). */
     public static void markPlayed(Context c, String id, String url) {
-        SharedPreferences.Editor e = prefs(c).edit().remove("bad_" + id);
+        SharedPreferences.Editor e = prefs(c).edit().remove("fail_" + id);
         if (url != null) e.putString("ok_" + id, url);
         e.apply();
     }
 
+    // Failure marks use "fail_": the old "bad_" marks came from the system MediaPlayer, which failed on stations ExoPlayer plays.
+
     /** None of the station's links worked. */
     public static void markFailed(Context c, String id) {
-        prefs(c).edit().putLong("bad_" + id, Clock.now()).remove("ok_" + id).apply();
+        prefs(c).edit().putLong("fail_" + id, Clock.now()).remove("ok_" + id).apply();
     }
 
     /** True when the station failed on its last try in the past three days (shown with a mark in the list). */
     public static boolean isBad(Context c, String id) {
-        long t = prefs(c).getLong("bad_" + id, 0);
+        long t = prefs(c).getLong("fail_" + id, 0);
         return t != 0 && Clock.now() - t < 3 * DAY;
     }
 

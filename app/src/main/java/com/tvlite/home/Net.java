@@ -72,6 +72,13 @@ public final class Net {
         }
     }
 
+    /** Makes every HttpsURLConnection (also ExoPlayer's) trust the extra roots. Call after init(). */
+    public static synchronized void useForHttps() {
+        if (factory != null && HttpsURLConnection.getDefaultSSLSocketFactory() != factory) {
+            HttpsURLConnection.setDefaultSSLSocketFactory(factory);
+        }
+    }
+
     private static X509TrustManager defaultTm(KeyStore ks) throws Exception {
         TrustManagerFactory f = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         f.init(ks);

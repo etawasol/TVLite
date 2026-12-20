@@ -8,14 +8,23 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioManager;
-import android.media.MediaPlayer;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.PowerManager;
+
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -26,16 +35,15 @@ import java.net.Socket;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
  * Plays a radio station in the background, so it keeps going on the home screen and in other apps.
  *
- * Old boxes (Android 5 to 7.0) lack newer root certificates, so an https stream is tried through a small
- * local relay that uses the app's own certificate store (Net), then over plain http, then as is.
+ * Playback uses ExoPlayer (Media3), not the system MediaPlayer: the old boxes' MediaPlayer can't play
+ * fMP4 HLS or Ogg/Opus, won't follow https->http redirects and "plays" some HLS without sound.
+ * Https uses the app's own certificate store (Net), so old boxes with outdated roots still connect.
  * The adhan pauses the radio and it comes back by itself afterwards.
  */
 public class RadioService extends Service {
@@ -52,7 +60,7 @@ public class RadioService extends Service {
     private static Runnable listener;
     private static final Handler main = new Handler(Looper.getMainLooper());
 
-    private MediaPlayer player;
+    private ExoPlayer player;
     private Radio.Station station;
     private final List<String> candidates = new ArrayList<String>();
     private int attempt, drops;
@@ -198,40 +206,25 @@ public class RadioService extends Service {
         main.removeCallbacks(resumeLater);
         station = s;
         candidates.clear();
-        boolean oldCerts = Build.VERSION.SDK_INT < 25;
-        // The link that worked last time goes first, then plain streams: some old boxes "play" HLS without any sound.
+        // The link that worked last time goes first.
         String good = Radio.goodUrl(this, s.id);
         if (good != null) for (String u : s.urls) {
-            if (good.equals(u) || good.equals(u + ";") || good.equals("http://" + u.substring(u.indexOf("://") + 3))) { add(good); break; }
+            if (good.equals(u) || good.equals(u + ";") || good.equals(rootStream(u))
+                    || good.equals("http://" + u.substring(u.indexOf("://") + 3))) { add(good); break; }
         }
-        List<String> urls = new ArrayList<String>();
-        for (String u : s.urls) if (!isHls(u)) urls.add(u);
-        for (String u : s.urls) if (isHls(u)) urls.add(u);
-        for (String u : urls) {
+        // ExoPlayer plays HLS (also fMP4), MP3, AAC/HE-AAC, Ogg/Opus, follows https<->http redirects and
+        // uses the app's certificate store, so each link is tried as is first. Fallbacks: the plain-http
+        // twin of an https link, and the local relay, which also opens .pls / .m3u playlists.
+        for (String u : s.urls) {
             String http = u.startsWith("https://") ? "http://" + u.substring(8) : null;
             if (isPlaylistFile(u)) {
-                // .pls / .m3u is a small text file that lists the real stream: the player can't open it, the relay can.
-                add(relayUrl(u, false));
-                add(u);
-            } else if (isHls(u)) {
-                // Android 5 and 6 often "play" HLS radio without sound, so there we join the
-                // segments into one plain stream ourselves; the player's own HLS is the fallback.
-                if (Build.VERSION.SDK_INT < 24) add(relayUrl(u, true));
-                add(u);
-                if (http != null) add(http);
-                if (Build.VERSION.SDK_INT >= 24) add(relayUrl(u, true));
-            } else if (http == null) {
-                add(u);
-                if (isServerRoot(u)) add(u + ";");               // SHOUTcast: "/;" is the stream itself
-                add(relayUrl(u, false));                         // follows redirects to https and playlists
-            } else if (oldCerts) {
-                add(relayUrl(u, false));
-                add(http);
+                add(relayUrl(u));
                 add(u);
             } else {
                 add(u);
-                add(relayUrl(u, false));
-                add(http);
+                if (isServerRoot(u)) add(rootStream(u));        // SHOUTcast: "/;" is the stream itself
+                if (http != null) add(http);
+                if (!isHls(u)) add(relayUrl(u));
             }
         }
         attempt = 0;
@@ -263,6 +256,8 @@ public class RadioService extends Service {
         return slash < 0 || slash == u.length() - 1;
     }
 
+    private static String rootStream(String u) { return u.endsWith("/") ? u + ";" : u + "/;"; }
+
     private final Runnable timeout = new Runnable() {
         public void run() {
             android.util.Log.w("TVLite", "radio timeout: " + current());
@@ -292,49 +287,75 @@ public class RadioService extends Service {
         open(candidates.get(attempt++));
     }
 
+    private ExoPlayer newPlayer() {
+        Net.init(this);
+        Net.useForHttps();
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                .setUserAgent(Radio.UA)
+                .setConnectTimeoutMs(12000)
+                .setReadTimeoutMs(30000)
+                .setAllowCrossProtocolRedirects(true);
+        DefaultMediaSourceFactory sources = new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http));
+        ExoPlayer p = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(sources)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build();
+        p.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false);
+        return p;
+    }
+
     private void open(final String url) {
         state = CONNECTING;
         changed();
         try {
-            final MediaPlayer mp = new MediaPlayer();
-            player = mp;
-            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
-            Map<String, String> headers = new HashMap<String, String>();
-            headers.put("User-Agent", Radio.UA);
-            mp.setDataSource(this, Uri.parse(url), headers);
-            mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-                public void onPrepared(MediaPlayer m) {
-                    if (m != player) return;
-                    main.removeCallbacks(timeout);
-                    float v = ducked ? 0.3f : 1f;
-                    m.setVolume(v, v);
-                    m.start();
-                    state = PLAYING;
-                    drops = 0;
-                    // A relay link has a new port each time, so only a direct link is remembered.
-                    if (station != null) Radio.markPlayed(RadioService.this, station.id,
-                            url.startsWith("http://127.0.0.1:") ? null : url);
-                    changed();
+            final ExoPlayer p = newPlayer();
+            player = p;
+            p.addListener(new Player.Listener() {
+                @Override
+                public void onPlaybackStateChanged(int s) {
+                    if (p != player) return;
+                    if (s == Player.STATE_READY && state != PLAYING) {
+                        main.removeCallbacks(timeout);
+                        p.setVolume(ducked ? 0.3f : 1f);
+                        state = PLAYING;
+                        // A relay link has a new port each time, so only a direct link is remembered.
+                        if (station != null) Radio.markPlayed(RadioService.this, station.id,
+                                url.startsWith("http://127.0.0.1:") ? null : url);
+                        changed();
+                    } else if (s == Player.STATE_ENDED) {
+                        later(p, new Runnable() { public void run() { dropped(); } });  // the server closed the live stream
+                    }
+                }
+
+                @Override
+                public void onPlayerError(PlaybackException e) {
+                    if (p != player) return;
+                    android.util.Log.w("TVLite", "radio error " + e.getErrorCodeName() + ": " + url, e);
+                    if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        // Live HLS fell behind (slow network): jump back to the live edge.
+                        p.seekToDefaultPosition();
+                        p.prepare();
+                        return;
+                    }
+                    later(p, new Runnable() { public void run() { dropped(); } });
                 }
             });
-            mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                public boolean onError(MediaPlayer m, int what, int extra) {
-                    if (m != player) return true;
-                    android.util.Log.w("TVLite", "radio error " + what + "/" + extra + ": " + url);
-                    dropped();
-                    return true;
-                }
-            });
-            mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                public void onCompletion(MediaPlayer m) { if (m == player) dropped(); }
-            });
+            MediaItem.Builder item = new MediaItem.Builder().setUri(Uri.parse(url));
+            if (isHls(url)) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+            p.setMediaItem(item.build());
+            p.setPlayWhenReady(true);
             main.postDelayed(timeout, CONNECT_TIMEOUT);
-            mp.prepareAsync();
+            p.prepare();
         } catch (Exception e) {
             android.util.Log.w("TVLite", "radio open failed: " + url, e);
             main.post(new Runnable() { public void run() { tryNext(); } });
         }
+    }
+
+    /** Runs r on the next turn of the main loop (never release the player inside its own callback), if p is still current. */
+    private void later(final ExoPlayer p, final Runnable r) {
+        main.post(new Runnable() { public void run() { if (p == player) r.run(); } });
     }
 
     /** An error while connecting moves to the next link; a stream that dropped while playing reconnects. */
@@ -356,11 +377,10 @@ public class RadioService extends Service {
 
     private void releasePlayer() {
         main.removeCallbacks(timeout);
-        MediaPlayer mp = player;
+        ExoPlayer p = player;
         player = null;
-        if (mp != null) {
-            try { mp.reset(); } catch (Exception ignored) { }
-            try { mp.release(); } catch (Exception ignored) { }
+        if (p != null) {
+            try { p.release(); } catch (Exception ignored) { }
         }
     }
 
@@ -440,7 +460,7 @@ public class RadioService extends Service {
     };
 
     private void setVolume(float v) {
-        try { if (player != null && state == PLAYING) player.setVolume(v, v); } catch (Exception ignored) { }
+        try { if (player != null && state == PLAYING) player.setVolume(v); } catch (Exception ignored) { }
     }
 
     @SuppressWarnings("deprecation")
@@ -501,10 +521,10 @@ public class RadioService extends Service {
 
     // ---------------------------------------------------------------- https relay for old boxes
 
-    private String relayUrl(String url, boolean hls) {
+    private String relayUrl(String url) {
         try {
             if (relay == null) relay = new Relay(this);
-            return "http://127.0.0.1:" + relay.port() + (hls ? "/h" : "/s") + "?u=" + URLEncoder.encode(url, "UTF-8");
+            return "http://127.0.0.1:" + relay.port() + "/s?u=" + URLEncoder.encode(url, "UTF-8");
         } catch (Exception e) {
             return null;
         }
@@ -550,7 +570,6 @@ public class RadioService extends Service {
                 if (q < 0 || sp <= q) throw new Exception("bad request");
                 String url = URLDecoder.decode(line.substring(q + 3, sp), "UTF-8");
                 Net.init(context);
-                if (line.contains(" /h?")) { serveHls(s.getOutputStream(), url); return; }
                 OutputStream out = s.getOutputStream();
                 int code = 0;
                 for (int hop = 0; hop < 8; hop++) {
@@ -626,113 +645,8 @@ public class RadioService extends Service {
             return null;
         }
 
-        // ------------------------------------------------------------ HLS joined into one stream
-
-        private static byte[] fetch(String url) throws Exception {
-            HttpURLConnection c = Net.open(url);
-            c.setRequestProperty("User-Agent", Radio.UA);
-            try {
-                int code = c.getResponseCode();
-                if (code != 200) throw new Exception("HTTP " + code + " " + url);
-                InputStream in = c.getInputStream();
-                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                in.close();
-                return out.toByteArray();
-            } finally {
-                c.disconnect();
-            }
-        }
-
         private static String resolve(String base, String ref) throws Exception {
             return new java.net.URL(new java.net.URL(base), ref.trim()).toString();
-        }
-
-        /** Follows a master playlist to its audio (lowest bandwidth) media playlist. */
-        private static String mediaPlaylist(String url) throws Exception {
-            for (int depth = 0; depth < 3; depth++) {
-                String text = new String(fetch(url), "UTF-8");
-                if (!text.contains("#EXT-X-STREAM-INF")) return url;
-                String best = null;
-                long bestBw = Long.MAX_VALUE;
-                String[] lines = text.split("\\r?\\n");
-                for (int i = 0; i < lines.length; i++) {
-                    if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue;
-                    long bw = Long.MAX_VALUE - 1;
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("BANDWIDTH=(\\d+)").matcher(lines[i]);
-                    if (m.find()) bw = Long.parseLong(m.group(1));
-                    for (int j = i + 1; j < lines.length; j++) {
-                        String l = lines[j].trim();
-                        if (l.length() == 0 || l.startsWith("#")) continue;
-                        if (bw < bestBw) { bestBw = bw; best = resolve(url, l); }
-                        break;
-                    }
-                }
-                if (best == null) return url;
-                url = best;
-            }
-            return url;
-        }
-
-        /** Strips the ID3 timestamp tag that starts each packed-audio (.aac) segment. */
-        private static int skipId3(byte[] b) {
-            int off = 0;
-            while (b.length - off > 10 && b[off] == 'I' && b[off + 1] == 'D' && b[off + 2] == '3') {
-                int size = ((b[off + 6] & 0x7f) << 21) | ((b[off + 7] & 0x7f) << 14) | ((b[off + 8] & 0x7f) << 7) | (b[off + 9] & 0x7f);
-                off += 10 + size + ((b[off + 5] & 0x10) != 0 ? 10 : 0);
-            }
-            return Math.min(off, b.length);
-        }
-
-        private void serveHls(OutputStream out, String url) throws Exception {
-            String media = mediaPlaylist(url);
-            long nextSeq = -1;
-            boolean headerSent = false;
-            java.util.Set<String> sentUris = new java.util.HashSet<String>();
-            while (true) {
-                String text = new String(fetch(media), "UTF-8");
-                if (text.contains("#EXT-X-MAP") || text.contains("METHOD=AES") || text.contains("METHOD=SAMPLE-AES")) {
-                    throw new Exception("unsupported HLS");        // fMP4 or encrypted: let the player try
-                }
-                long seq = 0;
-                int target = 6;
-                List<String> segs = new ArrayList<String>();
-                for (String raw : text.split("\\r?\\n")) {
-                    String l = raw.trim();
-                    if (l.startsWith("#EXT-X-MEDIA-SEQUENCE:")) seq = Long.parseLong(l.substring(22).trim());
-                    else if (l.startsWith("#EXT-X-TARGETDURATION:")) target = Math.max(1, (int) Double.parseDouble(l.substring(22).trim()));
-                    else if (l.length() > 0 && !l.startsWith("#")) segs.add(resolve(media, l));
-                }
-                if (segs.isEmpty()) throw new Exception("empty playlist");
-                if (nextSeq > seq + segs.size() + 10) nextSeq = -1;                 // the stream restarted its numbering
-                if (nextSeq < 0) nextSeq = Math.max(seq, seq + segs.size() - 3);  // start near live, 3 segments back
-                boolean ended = text.contains("#EXT-X-ENDLIST");
-                for (int i = 0; i < segs.size(); i++) {
-                    long n = seq + i;
-                    String u = segs.get(i);
-                    if (n < nextSeq || sentUris.contains(u)) continue;
-                    byte[] b = fetch(u);
-                    int off = skipId3(b);
-                    if (!headerSent) {
-                        // MPEG-TS, ADTS AAC or plain MP3 frames (some radio HLS carries .mp3 segments).
-                        boolean ts = b.length > off && b[off] == 0x47;
-                        boolean adts = b.length > off + 1 && (b[off] & 0xFF) == 0xFF && (b[off + 1] & 0xF6) == 0xF0;
-                        boolean mp3 = !ts && !adts && b.length > off + 1 && (b[off] & 0xFF) == 0xFF && (b[off + 1] & 0xE0) == 0xE0;
-                        out.write(("HTTP/1.0 200 OK\r\nContent-Type: " + (ts ? "video/mp2t" : mp3 ? "audio/mpeg" : "audio/aac")
-                                + "\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
-                        headerSent = true;
-                    }
-                    out.write(b, off, b.length - off);
-                    out.flush();
-                    nextSeq = n + 1;
-                    sentUris.add(u);
-                    if (sentUris.size() > 200) sentUris.clear();
-                }
-                if (ended) return;
-                Thread.sleep(Math.max(1000, target * 500L));
-            }
         }
 
         private static String readHead(InputStream in) throws Exception {

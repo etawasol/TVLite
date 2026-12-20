@@ -52,3 +52,9 @@ android {
         includeInBundle false
     }
 }
+
+dependencies {
+    // ExoPlayer for the radio: HLS (also fMP4), HE-AAC, Ogg/Opus and https<->http redirects on Android 5+.
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+}

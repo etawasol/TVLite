@@ -54,11 +54,11 @@ public final class Audio {
         return r;
     }
 
-    /** The iqama recording to play: the one picked in settings, else Minshawi, else the downloaded one. */
+    /** The iqama recording to play: the one picked in settings, else Hadrawi, else Minshawi, else the downloaded one. */
     public static String iqama(Context c) {
         String p = Prefs.get(c).getString("iqama_file", "");
         if (p.length() > 0 && new File(p).length() > 0) return p;
-        for (String name : new String[]{"iqama_minshawi.mp3", "iqamah.mp3"}) {
+        for (String name : new String[]{"iqama_hadrawi.mp3", "iqama_minshawi.mp3", "iqamah.mp3"}) {
             File f = new File(privateFolder(c), name);
             if (f.exists() && f.length() > 0) return f.getAbsolutePath();
         }

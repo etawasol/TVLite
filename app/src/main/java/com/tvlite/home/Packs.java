@@ -34,6 +34,7 @@ public final class Packs {
             {"adhan_cairo_shaisha.mp3", "القاهرة - أبو العينين شعيشع"},
             {"adhan_egypt_minshawi.mp3", "مصر - المنشاوي"},
             {"iqama_minshawi.mp3", "المنشاوي - حي على الصلاة"},
+            {"iqama_hadrawi.mp3", "حضراوي"},
     };
 
     /** Copies the recordings bundled in the APK next to the downloaded ones (once). */

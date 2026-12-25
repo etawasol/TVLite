@@ -161,7 +161,7 @@ public class SettingsActivity extends Activity {
 
         header("الإقامة: كم دقيقة بعد الأذان");
         add(new Toggle("صوت الإقامة", "iqama_sound", true));
-        add(new Choice("قارئ الإقامة", "iqama_file", "تلقائي (المنشاوي)") {
+        add(new Choice("قارئ الإقامة", "iqama_file", "تلقائي (حضراوي)") {
             List<String> options() {
                 List<String> o = new ArrayList<String>();
                 o.add("");
